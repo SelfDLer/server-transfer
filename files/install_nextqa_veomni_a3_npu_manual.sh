@@ -559,19 +559,20 @@ from veomni.utils.device import IS_NPU_AVAILABLE
 assert IS_NPU_AVAILABLE, 'VeOmni 未检测到 NPU（IS_NPU_AVAILABLE=False）'
 ops_cfg = OpsImplementationConfig(
     moe_implementation='fused_npu',
-    cross_entropy_loss_implementation='npu',
-    rms_norm_implementation='npu',
+    cross_entropy_loss_implementation='chunk_loss',
+    rms_norm_implementation='torch_npu',
     gated_mlp_implementation='eager',
-    rotary_pos_emb_implementation='npu',
+    rotary_pos_emb_implementation='torch_npu',
+    rotary_pos_emb_vision_implementation='torch_npu',
     load_balancing_loss_implementation='eager',
 )
 assert ops_cfg.moe_implementation == 'fused_npu'
 assert ops_cfg.gated_mlp_implementation == 'eager'
 VeomniOp('moe_experts', 'standard', 'fused_npu')
-VeomniOp('rms_norm', 'standard', 'npu')
-VeomniOp('rope', 'full', 'npu')
+VeomniOp('rms_norm', 'standard', 'torch_npu')
+VeomniOp('rope', 'full', 'torch_npu')
 VeomniOp('gated_mlp', 'standard', 'eager')
-VeomniOp('cross_entropy_loss', 'standard', 'npu')
+VeomniOp('cross_entropy_loss', 'standard', 'chunk_loss')
 from verl.workers.engine.base import EngineRegistry
 from verl_omni.workers.engine.veomni.omni_impl import OmniVeOmniEngine
 engine_cls = EngineRegistry.get_engine_cls('omni_model', 'veomni')
