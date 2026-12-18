@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Qwen3-Omni / Ascend A3（VeOmni 后端）：Conda 环境手动安装与验证清单。
-# 配套 verl-omni feat/qwen3-omni-npu-veomni（基于 main 518a4f8 / vLLM 0.33.0 / VeOmni 0.1.12）。
+# 配套 verl-omni feat/qwen3-omni-npu-veomni（基于 main 885c096 / vLLM 0.33.0 / VeOmni 0.1.14）。
 # 在 Linux Bash 中逐节复制执行；任一步失败时先解决问题，再继续下一节。
 # 适用：Linux / Ascend A3（ascend910_9391），已安装 CANN 9.1.0、ATB 和 Conda。
 # 工具、编译器和用户态库优先安装到 Conda；驱动、固件、CANN/ATB 使用主机安装。
@@ -50,11 +50,11 @@ export PRELOAD_CONDA_LIBSTDCXX=0
 export SOC_VERSION=""
 export COMPILE_CUSTOM_KERNELS=1
 
-# 固定上游源码版本（对齐 verl-omni main@518a4f8 的 .github/*_pin.txt 与 pyproject.toml）。
+# 固定上游源码版本（对齐 verl-omni main@885c096 的 .github/*_pin.txt 与 pyproject.toml）。
 export VLLM_REF=v0.33.0
 export VLLM_ASCEND_REF=760d7ecbb962135fff738726825cffacc74f5d2f
 export VLLM_OMNI_REF=6039984e397d3b4b28afd4538fa0207594e3ecba
-export VERL_REF=2b4ed6826a39205838d0ca004bdd942334dbe4b6
+export VERL_REF=f4fb2b63fd00af9bf4c9f584c336436e3cdbc72c
 
 # Python 包版本；约束文件和安装命令统一引用这里的配置。
 export TORCH_VERSION=2.10.0+cpu
@@ -65,14 +65,14 @@ export TRITON_ASCEND_VERSION=3.6.0.post2
 # vLLM-Ascend 760d7ecb 在 A3 worker 初始化时必需；A2/A5 需换对应后缀。
 export FLA_NPU_PACKAGE="flash-linear-attention-npu-a3==26.9.1"
 export MOONCAKE_VERSION=0.3.11.post1
-# 须满足 verl-omni pyproject.toml 的 transformers>=5.16.1,<5.20.0（5.19.0 已验证，也可改用 5.16.1）。
-export TRANSFORMERS_VERSION=5.19.0
+# 须满足 verl-omni pyproject.toml 的 transformers>=5.16.1,<5.19.0（5.18.0 对齐 verl pin，也可改用 5.16.1）。
+export TRANSFORMERS_VERSION=5.18.0
 export ACCELERATE_VERSION=1.14.0
 export PEFT_VERSION=0.22.0
 export DIFFUSERS_VERSION=0.43.0
-export TRANSFER_QUEUE_VERSION=0.1.11
+export TRANSFER_QUEUE_VERSION=0.1.12
 export RAY_VERSION=2.56.1
-export VEOMNI_VERSION=0.1.12
+export VEOMNI_VERSION=0.1.14
 export TORCHCODEC_REF=v0.10.0
 
 # 安装与构建设置。
@@ -454,7 +454,7 @@ print("TorchCodec decoder import OK")
 PY
 )
 
-# ===== 9.2 安装 VeOmni 0.1.12（本清单必需） =====
+# ===== 9.2 安装 VeOmni 0.1.14（本清单必需） =====
 # 参考：https://verl-omni.readthedocs.io/en/latest/start/engine_backends.html
 # 使用 --no-deps 安装基础包，避免 VeOmni 元数据中的 datasets<=2.21.0 或 torch 依赖
 # 覆盖已固定的 torch/torch-npu/transformers/datasets 版本。
@@ -466,7 +466,7 @@ conda list -p "$ENV_PREFIX" --explicit > "$LOG_DIR/conda-explicit.txt"
 python -m pip freeze > "$LOG_DIR/pip-freeze.txt"
 python -m pip check > "$LOG_DIR/pip-check.txt" 2>&1 || true
 cat "$LOG_DIR/pip-check.txt"
-# 注意：veomni==0.1.12 声明 datasets<=2.21.0，若仅这一项在 pip check 中提示冲突属于预期（已用 --no-deps 安装）；
+# 注意：veomni==0.1.14 声明 datasets<=2.21.0，若仅这一项在 pip check 中提示冲突属于预期（已用 --no-deps 安装）；
 # 其他包缺失或冲突需先排查。
 
 cat > "$ENV_ROOT/check_environment.py" <<'PY'
@@ -546,34 +546,39 @@ print('vllm_ascend_C & aclnn custom ops OK')
 fla_dist = os.environ['FLA_NPU_PACKAGE'].split('==', 1)[0]
 print(f'{fla_dist}:', version(fla_dist))
 
-# 核对 VeOmni NPU 后端、Qwen3-Omni NPU modeling 与 verl-omni 引擎注册。
+# 核对 VeOmni NPU 后端、Qwen3-Omni 独立 modeling 与 verl-omni 引擎注册。
 import veomni
 from veomni.arguments import OpsImplementationConfig
 from veomni.distributed.offloading import (
     load_model_to_gpu, load_optimizer, offload_model_to_cpu, offload_optimizer,
 )
-from veomni.models.transformers.qwen3_omni_moe.generated import patched_modeling_qwen3_omni_moe_npu
-from veomni.ops import apply_ops_config
+from veomni.models.transformers.qwen3_omni_moe import modeling_qwen3_omni_moe
+from veomni.ops import VeomniOp
 from veomni.utils.device import IS_NPU_AVAILABLE
 
 assert IS_NPU_AVAILABLE, 'VeOmni 未检测到 NPU（IS_NPU_AVAILABLE=False）'
-apply_ops_config(
-    OpsImplementationConfig(
-        moe_implementation='fused_npu',
-        cross_entropy_loss_implementation='npu',
-        rms_norm_implementation='npu',
-        swiglu_mlp_implementation='eager',
-        rotary_pos_emb_implementation='npu',
-        load_balancing_loss_implementation='eager',
-    )
+ops_cfg = OpsImplementationConfig(
+    moe_implementation='fused_npu',
+    cross_entropy_loss_implementation='npu',
+    rms_norm_implementation='npu',
+    gated_mlp_implementation='eager',
+    rotary_pos_emb_implementation='npu',
+    load_balancing_loss_implementation='eager',
 )
+assert ops_cfg.moe_implementation == 'fused_npu'
+assert ops_cfg.gated_mlp_implementation == 'eager'
+VeomniOp('moe_experts', 'standard', 'fused_npu')
+VeomniOp('rms_norm', 'standard', 'npu')
+VeomniOp('rope', 'full', 'npu')
+VeomniOp('gated_mlp', 'standard', 'eager')
+VeomniOp('cross_entropy_loss', 'standard', 'npu')
 from verl.workers.engine.base import EngineRegistry
 from verl_omni.workers.engine.veomni.omni_impl import OmniVeOmniEngine
 engine_cls = EngineRegistry.get_engine_cls('omni_model', 'veomni')
 assert engine_cls is OmniVeOmniEngine, (engine_cls, OmniVeOmniEngine)
 print('VeOmni NPU engine registered:', engine_cls)
 print('veomni:', version('veomni'), veomni.__file__)
-print('VeOmni Qwen3-Omni NPU modeling OK:', patched_modeling_qwen3_omni_moe_npu.__file__)
+print('VeOmni Qwen3-Omni standalone modeling OK:', modeling_qwen3_omni_moe.__file__)
 
 for name in ('ray', 'transformers', 'accelerate', 'peft', 'diffusers', 'TransferQueue',
              'qwen-omni-utils', 'qwen-vl-utils', 'av', 'torchaudio', 'audioread'):
